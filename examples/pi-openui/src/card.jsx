@@ -1,0 +1,98 @@
+// The browser half (ADR 0008), one module for three places: ask_openui's card, render_openui's
+// card, and the /openui panel. It runs in a sandboxed frame with no network.
+import { Renderer } from "@openuidev/react-lang";
+import { Component, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import defaults from "@openuidev/react-ui/defaults.css";
+import styles from "@openuidev/react-ui/index.css";
+import { library } from "./library.js";
+import reset from "./reset.css";
+import theme from "./theme.css";
+
+const TEXT = {
+  en: {
+    empty: "Nothing drawn yet. Ask the agent for a chart, a table or a dashboard.",
+    answered: "Answered",
+    declined: "Not answered",
+    inPanel: "Buttons work in the OpenUI panel: click OpenUI at the bottom of the page, then ask to draw it there.",
+    link: "This card cannot open links. Copy it:",
+    sent: "Sent to the agent",
+    failed: "This view could not be drawn.",
+  },
+  zh: {
+    empty: "还没有内容。可以让 AI 画图表、表格或看板。",
+    answered: "已回答",
+    declined: "未回答",
+    inPanel: "按钮要在 OpenUI 面板里才有效：点页面底部的 OpenUI，再让 AI 画到面板里。",
+    link: "卡片里不能打开链接，请复制：",
+    sent: "已发给 AI",
+    failed: "这个界面画不出来。",
+  },
+};
+
+/** A component that throws must not leave the frame blank. */
+class Guard extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <p className="pi-openui-note">{this.props.text}</p> : this.props.children;
+  }
+}
+
+function View({ card }) {
+  const text = card.locale?.startsWith("zh") ? TEXT.zh : TEXT.en;
+  const [note, setNote] = useState("");
+  const { tool, props } = card;
+  const source = tool ? tool.args?.ui : props?.ui;
+  const asks = tool?.name === "ask_openui";
+  const settled = asks && !card.waiting && tool.status !== "running";
+  const answer = tool?.result?.details?.answer;
+
+  useEffect(() => setNote(""), [source]);
+
+  if (typeof source !== "string" || source === "") return <p className="pi-openui-empty">{text.empty}</p>;
+
+  const onAction = (event) => {
+    if (event.type === "open_url") {
+      setNote(`${text.link} ${String(event.params?.url ?? "")}`);
+      return;
+    }
+    if (asks) card.done(event);
+    else if (props) {
+      if (card.send({ type: "action", event })) setNote(`${text.sent}: ${event.humanFriendlyMessage}`);
+    } else setNote(text.inPanel);
+  };
+  return (
+    <>
+      {settled && <p className="pi-openui-note">{answer ? `${text.answered}: ${answer.message}` : text.declined}</p>}
+      {note && <p className="pi-openui-note" role="status">{note}</p>}
+      <div inert={asks && !card.waiting}>
+        {/* Keyed by what it draws, so a new program starts with fresh fields. */}
+        <Guard key={`${source}\u0000${settled}`} text={text.failed}>
+          <Renderer library={library} response={source} isStreaming={false} initialState={answer?.formState} onAction={onAction} />
+        </Guard>
+      </div>
+    </>
+  );
+}
+
+export default function openuiCard(card) {
+  const style = document.createElement("style");
+  style.textContent = `${reset}\n${defaults}\n${styles}\n${theme}`;
+  document.head.append(style);
+  const root = createRoot(card.el);
+  const draw = (next) => {
+    document.documentElement.dataset.openuiTheme = next.colorScheme;
+    root.render(<View card={next} />);
+  };
+  draw(card);
+  return {
+    update: draw,
+    dispose() {
+      root.unmount();
+      style.remove();
+    },
+  };
+}

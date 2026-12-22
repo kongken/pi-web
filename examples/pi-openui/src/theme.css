@@ -1,0 +1,33 @@
+/* OpenUI's colors, taken from the app theme the card's frame gets. */
+:root:root {
+  --openui-background: var(--bg);
+  --openui-foreground: var(--bg-panel);
+  --openui-popover-background: var(--bg-panel);
+  --openui-sunk-light: var(--bg-subtle);
+  --openui-sunk: var(--bg-subtle);
+  --openui-sunk-deep: var(--bg-hover);
+  --openui-elevated-light: var(--bg-subtle);
+  --openui-elevated: var(--bg-hover);
+  --openui-highlight-subtle: var(--bg-subtle);
+  --openui-highlight: var(--bg-hover);
+  --openui-highlight-strong: var(--bg-selected);
+  --openui-text-neutral-primary: var(--text);
+  --openui-text-neutral-secondary: var(--text-muted);
+  --openui-text-neutral-tertiary: var(--text-dim);
+  --openui-text-neutral-link: var(--accent);
+  --openui-text-brand: var(--accent);
+  --openui-text-accent-primary: var(--accent-contrast);
+  --openui-interactive-accent-default: var(--accent);
+  --openui-interactive-accent-hover: var(--accent-hover);
+  --openui-interactive-accent-pressed: var(--accent-hover);
+  --openui-border-default: var(--border);
+  --openui-border-interactive: var(--border);
+  --openui-border-interactive-emphasis: var(--text-dim);
+  --openui-border-interactive-selected: var(--accent);
+  --openui-font-body: var(--font-ui);
+  --openui-font-heading: var(--font-ui);
+  --openui-font-label: var(--font-ui);
+  --openui-font-numbers: var(--font-ui);
+}
+.pi-openui-note { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.pi-openui-empty { margin: 24px 0; color: var(--text-muted); text-align: center; }

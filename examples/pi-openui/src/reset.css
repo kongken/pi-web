@@ -1,0 +1,5 @@
+/* OpenUI's styles expect the reset an app has; the card's frame has none. No specificity, so
+   any rule of theirs wins. */
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, pre) { margin: 0; }
+:where(button, input, textarea, select) { font: inherit; color: inherit; }
