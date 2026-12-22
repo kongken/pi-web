@@ -62,6 +62,10 @@ export function check(lang: Lang, source: string, asks: boolean): { ok: true; pr
   for (const { typeName, props } of elements(root)) {
     if (typeName === "Button") buttons.push(typeof props.label === "string" ? props.label : "Button");
     if (typeName === "FormControl") fields.push(typeof props.label === "string" ? props.label : "Field");
+    // The parser lets a nested Series pass with its numbers in quotes, which a chart cannot draw.
+    if (typeName === "Series" && list(props.values).some((value) => typeof value === "string" || typeof value === "boolean")) {
+      problems.push(`Series ${JSON.stringify(props.category)}: values must be numbers, not text`);
+    }
     if (typeName === "Input" && props.type === "password") problems.push("password inputs are not allowed: answers are saved in the session");
   }
   if (asks && root && buttons.length === 0) problems.push("nothing can be answered: add a Button (a Form takes Buttons)");

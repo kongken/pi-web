@@ -94,8 +94,8 @@ export default function openui(pi: ExtensionAPI) {
     name: RENDER,
     label: "Draw with OpenUI",
     description:
-      "Draw charts, tables and dashboards written in OpenUI Lang, without waiting. The OpenUI panel shows the last one, and a "
-      + "button pressed there comes back as the user's next message.",
+      "Draw charts, tables and dashboards written in OpenUI Lang in the chat, without waiting. A button pressed there, now or "
+      + "later, comes back as the user's next message.",
     promptSnippet: "Draw a chart, table or dashboard for the user",
     promptGuidelines: [`After ${RENDER}, say in a sentence or two what it shows; do not repeat its data.`],
     parameters: Parameters,
@@ -104,9 +104,7 @@ export default function openui(pi: ExtensionAPI) {
       const program = await read(params.ui, false);
       panel = { ui: params.ui, lines: outline(program.root) };
       redraw?.();
-      const where = redraw
-        ? "Drawn in the open OpenUI panel."
-        : "Drawn in this call's card, which is folded, and the OpenUI panel is closed: tell the user, in their language, to click OpenUI at the bottom of the page or run /openui.";
+      const where = redraw ? "Shown to the user in the chat and in the open OpenUI panel." : "Shown to the user in the chat.";
       return { content: [{ type: "text", text: where }], details: { ui: params.ui } satisfies RenderDetails };
     },
     renderCall: (args, theme) => heading(RENDER, args.title, theme),
@@ -175,5 +173,19 @@ export default function openui(pi: ExtensionAPI) {
     await restore(ctx);
   });
 
-  for (const tool of [ASK, RENDER]) pi.events.emit("pi-web/v1/tool-card", { tool, entry: CARD });
+  // In the transcript itself, drawn while the program is written. A Pi Web without inline cards
+  // reads `tool` and `entry` alone and folds the card under its call.
+  pi.events.emit("pi-web/v1/tool-card", { tool: ASK, entry: CARD, display: "inline", streaming: true });
+  pi.events.emit("pi-web/v1/tool-card", {
+    tool: RENDER,
+    entry: CARD,
+    display: "inline",
+    streaming: true,
+    onMessage: (message: unknown, call: { args?: { title?: unknown } | null }) => {
+      const answer = readAnswer((message as { event?: unknown } | null)?.event);
+      if (!answer) return;
+      const title = typeof call.args?.title === "string" ? ` ${JSON.stringify(call.args.title)}` : "";
+      pi.sendUserMessage(describeAnswer(answer, `From the card${title}`), { deliverAs: "followUp" });
+    },
+  });
 }

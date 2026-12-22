@@ -30,6 +30,12 @@ test("what would draw nothing, or not what was written, goes back to the model",
   assert.match(problems(`root = Stack([a])\na = TextContent("${"x".repeat(MAX_UI_JSON)}")`), /over 60 KiB/);
 });
 
+test("a chart's numbers in quotes go back to the model, a missing one does not", () => {
+  assert.match(problems('root = Stack([a])\na = BarChart(["x", "y"], [Series("p95", ["1", 2])])'), /Series "p95": values must be numbers/);
+  assert.match(problems('root = Stack([a])\na = PieChart(["x"], ["1"])'), /expects number but got string/);
+  assert.equal(check(lang, 'root = Stack([a])\na = BarChart(["x", "y"], [Series("p95", [1, null])])', false).ok, true);
+});
+
 test("a form needs a button, and never takes a password", () => {
   assert.match(problems('root = Stack([a])\na = TextContent("x")', true), /add a Button/);
   assert.equal(check(lang, 'root = Stack([a])\na = TextContent("x")', false).ok, true);

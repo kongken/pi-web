@@ -65,6 +65,9 @@ test("both tools have the card, and Pi Web takes the module", async (t) => {
   const { wrapper } = await start(t);
   const cards = wrapper.ui.getWebCards();
   assert.deepEqual([...cards.keys()].sort(), ["ask_openui", "render_openui"]);
+  const display = ({ inline, streaming, interactive }) => ({ inline, streaming, interactive });
+  assert.deepEqual(display(cards.get("ask_openui")), { inline: true, streaming: true, interactive: undefined }, "it answers through its own request");
+  assert.deepEqual(display(cards.get("render_openui")), { inline: true, streaming: true, interactive: true });
   const loaded = readWebCardModule(cards.get("ask_openui"));
   assert.equal(loaded.ok, true, loaded.error);
 });
@@ -115,6 +118,24 @@ test("a broken program is an error for the model and shows the user nothing", as
   assert.equal(requests.length, 0);
 });
 
+test("a button in a drawing says which card it was, however long after", async (t) => {
+  const { wrapper, faux, call, results, text } = await start(t);
+  const done = fauxAssistantMessage([fauxText("ok")]);
+  faux.setResponses([call("render_openui", CHART), done, done, done]);
+  await wrapper.send({ type: "prompt", message: "chart" });
+  await waitFor(() => results().length > 0 && !wrapper.isRunning());
+  await wrapper.send({ type: "prompt", message: "something else" });
+  await waitFor(() => !wrapper.isRunning());
+
+  const users = () => wrapper.inner.messages.filter((message) => message.role === "user").map(text);
+  await wrapper.send({ type: "web_card_message", toolCallId: "call-1", message: { type: "action", event: PRESS } });
+  await waitFor(() => users().length === 3 && !wrapper.isRunning());
+  assert.match(users()[2], /^From the card "Deploy": "Ship it"\nFields:\n- "region": "eu"/);
+  await wrapper.send({ type: "web_card_message", toolCallId: "call-1", message: { type: "action", event: { type: "nope" } } });
+  assert.equal(wrapper.isRunning(), false);
+  assert.equal(users().length, 3);
+});
+
 test("the panel follows what is drawn, and its button starts a turn", async (t) => {
   const { wrapper, faux, requests, call, results, text } = await start(t);
   await wrapper.send({ type: "prompt", message: "/openui" });
@@ -125,7 +146,7 @@ test("the panel follows what is drawn, and its button starts a turn", async (t) 
   await wrapper.send({ type: "prompt", message: "chart" });
   await waitFor(() => requests.at(-1).webCard?.props?.ui === CHART);
   await waitFor(() => !wrapper.isRunning());
-  assert.match(text(results()[0]), /open OpenUI panel/);
+  assert.match(text(results()[0]), /in the open OpenUI panel/);
 
   await wrapper.send({ type: "custom_ui_message", id: requests[0].id, message: { type: "action", event: PRESS } });
   await waitFor(() => wrapper.inner.messages.filter((message) => message.role === "assistant").length === 3 && !wrapper.isRunning());
@@ -145,7 +166,7 @@ test("/openui with words opens the panel and sends them, also when it is open", 
   await wrapper.send({ type: "prompt", message: "/openui chart the commits" });
   await waitFor(() => requests.at(-1)?.webCard?.props?.ui === CHART && !wrapper.isRunning());
   assert.deepEqual(users(), ["chart the commits"]);
-  assert.match(text(results()[0]), /open OpenUI panel/);
+  assert.match(text(results()[0]), /in the open OpenUI panel/);
 
   await wrapper.send({ type: "prompt", message: "/openui once more" });
   await waitFor(() => users().length === 2 && !wrapper.isRunning());
@@ -160,7 +181,7 @@ test("a session opened again has its last drawing in the panel", async (t) => {
   first.faux.setResponses([first.call("render_openui", CHART), fauxAssistantMessage([fauxText("done")])]);
   await first.wrapper.send({ type: "prompt", message: "chart" });
   await waitFor(() => first.results().length > 0 && !first.wrapper.isRunning());
-  assert.match(first.text(first.results()[0]), /panel is closed/);
+  assert.match(first.text(first.results()[0]), /^Shown to the user in the chat\.$/);
 
   const second = await start(t, manager);
   await second.wrapper.send({ type: "prompt", message: "/openui" });

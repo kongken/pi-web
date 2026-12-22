@@ -16,7 +16,8 @@ const TEXT = {
     declined: "Not answered",
     inPanel: "Buttons work in the OpenUI panel: click OpenUI at the bottom of the page, then ask to draw it there.",
     link: "This card cannot open links. Copy it:",
-    sent: "Sent to the agent",
+    sent: "Pressed",
+    wait: "Not sent: try again in a few seconds.",
     failed: "This view could not be drawn.",
   },
   zh: {
@@ -25,14 +26,18 @@ const TEXT = {
     declined: "未回答",
     inPanel: "按钮要在 OpenUI 面板里才有效：点页面底部的 OpenUI，再让 AI 画到面板里。",
     link: "卡片里不能打开链接，请复制：",
-    sent: "已发给 AI",
+    sent: "已按下",
+    wait: "没有发出，请过几秒再按。",
     failed: "这个界面画不出来。",
   },
 };
 
-/** A component that throws must not leave the frame blank. */
+/** A component that throws must not leave the frame blank. The next version of the program gets a new try. */
 class Guard extends Component {
-  state = { failed: false };
+  state = { failed: false, source: this.props.source };
+  static getDerivedStateFromProps({ source }, state) {
+    return source === state.source ? null : { failed: false, source };
+  }
   static getDerivedStateFromError() {
     return { failed: true };
   }
@@ -52,7 +57,8 @@ function View({ card }) {
 
   useEffect(() => setNote(""), [source]);
 
-  if (typeof source !== "string" || source === "") return <p className="pi-openui-empty">{text.empty}</p>;
+  // A call whose program has not begun shows nothing; only the panel says it is empty.
+  if (typeof source !== "string" || source === "") return tool ? null : <p className="pi-openui-empty">{text.empty}</p>;
 
   const onAction = (event) => {
     if (event.type === "open_url") {
@@ -60,20 +66,22 @@ function View({ card }) {
       return;
     }
     if (asks) card.done(event);
-    else if (props) {
-      if (card.send({ type: "action", event })) setNote(`${text.sent}: ${event.humanFriendlyMessage}`);
-    } else setNote(text.inPanel);
+    else if (card.send?.({ type: "action", event })) setNote(`${text.sent}: ${event.humanFriendlyMessage}`);
+    // Undefined where Pi Web has no inline cards: a tool's card takes no message there.
+    else setNote(tool && card.interactive === undefined ? text.inPanel : text.wait);
   };
   return (
     <>
       {settled && <p className="pi-openui-note">{answer ? `${text.answered}: ${answer.message}` : text.declined}</p>}
-      {note && <p className="pi-openui-note" role="status">{note}</p>}
       <div inert={asks && !card.waiting}>
-        {/* Keyed by what it draws, so a new program starts with fresh fields. */}
-        <Guard key={`${source}\u0000${settled}`} text={text.failed}>
-          <Renderer library={library} response={source} isStreaming={false} initialState={answer?.formState} onAction={onAction} />
+        {/* One call is one program, so its fields stay as it is written and answered. The panel
+            shows one program after another, and each starts with fresh fields. */}
+        <Guard key={tool ? "call" : source} source={source} text={text.failed}>
+          <Renderer library={library} response={source} isStreaming={tool?.partial === true} initialState={answer?.formState} onAction={onAction} />
         </Guard>
       </div>
+      {/* Below: a card is often taller than the view, and its buttons come last. */}
+      {note && <p className="pi-openui-note after" role="status">{note}</p>}
     </>
   );
 }
