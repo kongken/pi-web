@@ -16,7 +16,8 @@ const FAR_MARGIN = "125% 0px";
 /** A width change re-measures the skipped rows once it has settled. */
 const RESIZE_SETTLE_MS = 200;
 
-function scrollParent(element: HTMLElement): HTMLElement | null {
+/** The box `element` scrolls in. */
+export function scrollParent(element: HTMLElement): HTMLElement | null {
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const overflow = getComputedStyle(parent).overflowY;
     if (overflow === "auto" || overflow === "scroll") return parent;

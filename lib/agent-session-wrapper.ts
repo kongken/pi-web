@@ -292,6 +292,8 @@ const COMMAND_RULES: Readonly<Record<string, CommandRule>> = {
   extension_ui_resize: { readOnly: true },
   custom_ui_result: { readOnly: true },
   custom_ui_message: { readOnly: true },
+  // May start a run, so it is no read: a wrapper the file has moved past goes first (evictStaleRpcSession()).
+  web_card_message: { waitsForExtensions: true },
   fork: { copiesSession: true },
   clone: { copiesSession: true },
 };
@@ -588,6 +590,23 @@ export class AgentSessionWrapper {
     return this.inner.agent.state?.streamingMessage;
   }
 
+  /**
+   * The raw arguments of the calls the reply is writing, by content index. pi keeps them off the
+   * message, and a stream opened in mid-call would otherwise parse only what comes after it.
+   */
+  readonly openCallArguments = new Map<number, string>();
+
+  private trackOpenCallArguments(event: AgentSessionEvent): void {
+    if (event.type === "message_start" || event.type === "message_end") this.openCallArguments.clear();
+    // Every event passes here, and a throw would stop the session's subscription: no assumptions.
+    const part = event.type === "message_update" ? event.assistantMessageEvent : undefined;
+    if (!part) return;
+    if (part.type === "toolcall_start") this.openCallArguments.set(part.contentIndex, "");
+    else if (part.type === "toolcall_delta") {
+      this.openCallArguments.set(part.contentIndex, (this.openCallArguments.get(part.contentIndex) ?? "") + part.delta);
+    } else if (part.type === "toolcall_end") this.openCallArguments.delete(part.contentIndex);
+  }
+
   get isStreaming(): boolean {
     return this.inner.isStreaming;
   }
@@ -762,10 +781,13 @@ export class AgentSessionWrapper {
     this.unsubscribe = this.inner.subscribe((event) => {
       this.lastEventType = typeof event.type === "string" ? event.type : null;
       this.lastEventAt = Date.now();
+      this.trackOpenCallArguments(event);
       this.ui.scheduleExtensionFrameRender();
       if (event.type === "agent_start") {
         this.agentRunNeedsCompletion = true;
         this.lastRunAborted = false;
+        // A run an extension started, such as a card's button, has no preflight of ours.
+        this.recordModelOnBranch();
       }
       if (event.type === "agent_settled") this.lastRunAborted = event.aborted === true;
       if (event.type === "agent_end") {
@@ -1277,7 +1299,8 @@ export class AgentSessionWrapper {
    * on that dead branch, and a side chat or a reopened session reads the model from the
    * branch's latest `model_change` (#1715). Called from pi's `preflightResult("started")`,
    * right before pi's own `_recordSelection()`, which records only virtual selections
-   * because its resume also reads the latest response's model, which pi-web does not.
+   * because its resume also reads the latest response's model, which pi-web does not. Also
+   * at `agent_start`, for a run an extension started; it adds nothing the second time.
    */
   private recordModelOnBranch(): void {
     const model = this.inner.model;
@@ -1587,7 +1610,7 @@ export class AgentSessionWrapper {
       // instead; refuse as /api/agent/new does, and the composer offers the fork.
       // (A `!` command already refuses.) Typed, so the route names the folder for
       // the composer (#1422).
-      if (type === "prompt" && !existsSync(this.cwd)) {
+      if ((type === "prompt" || type === "web_card_message") && !existsSync(this.cwd)) {
         throw cwdMissingError(this.cwd);
       }
 
@@ -1852,6 +1875,25 @@ export class AgentSessionWrapper {
 
       case "custom_ui_message": {
         this.ui.sendWebCardMessage(command.id, command.message);
+        return null;
+      }
+
+      case "web_card_message": {
+        // pi refuses a prompt during a compaction, and pi-web one beside a `!` command: say so
+        // before the extension sends it, or the click is lost.
+        const refuseIfBusy = () => {
+          if (this.inner.isCompacting || this.mcpPromptWait || (this.shellRunning && !this.inner.isStreaming)) {
+            throw refusal("The session is busy; press the button again in a moment", 409);
+          }
+        };
+        refuseIfBusy();
+        // It usually starts a run: with the MCP tools a typed prompt would wait for.
+        if (!this.inner.isStreaming) {
+          if (!await this.prepareMcpForRun(new AbortController().signal)) throw refusal(MCP_WAIT_STOPPED_MESSAGE, 409);
+          refuseIfBusy();
+        }
+        this.ui.renewExtensionUiStop();
+        await this.ui.sendToolCardMessage(command.toolCallId, command.message, this.inner.sessionManager.getBranch());
         return null;
       }
 
@@ -2266,6 +2308,7 @@ export class AgentSessionWrapper {
     this.ui.extensionStatuses.clear();
     this.ui.resetExtensionWidgetsForReload();
     this.ui.resetExtensionFrames();
+    this.ui.resetWebCards();
     this.syncProjectTrust();
     await this.inner.reload();
     this.reportReloadIssues();
@@ -2619,6 +2662,7 @@ export class AgentSessionWrapper {
         this.ui.extensionStatuses.clear();
         this.ui.resetExtensionWidgetsForReload();
         this.ui.resetExtensionFrames();
+        this.ui.resetWebCards();
         this.syncProjectTrust();
         await this.inner.reload({
           beforeSessionStart: () => {

@@ -63,7 +63,7 @@ import { useAgentSession, type AgentEndInfo, type NewSessionChoices } from "@/ho
 import { useTranscriptScroll, type TranscriptScroll } from "@/hooks/useTranscriptScroll";
 import type { NoticeItem } from "@/lib/notice-queue";
 import { selectHasStreamingContent, selectIsStreaming, selectStreamingMessage, useStreamingSelector } from "@/hooks/useStreamingSelector";
-import type { StreamingStore } from "@/lib/streaming-message";
+import type { StreamingState, StreamingStore } from "@/lib/streaming-message";
 import { streamRateKey } from "@/lib/stream-token-rate";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -89,8 +89,9 @@ import {
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { errorMessage } from "@/lib/errors";
+import { InlineCardRow } from "@/components/InlineCardRow";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
-import { useWebCards } from "@/hooks/useWebCards";
+import { NO_CARDS, useWebCards } from "@/hooks/useWebCards";
 import { useTerminalColumns } from "@/hooks/useTerminalColumns";
 
 interface Props {
@@ -424,7 +425,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, setNoticePaused, addNotice,
-    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
+    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, sendCardMessage, fallBackWebCard, commandSessionId,
     isAutoModelSelection,
     isAutoThinkingSelection,
     defaultModel,
@@ -577,6 +578,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     }
     setShowSideContext((prev) => !prev);
   }, [showSideContext, scrollContainerRef]);
+  const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
+  const webCardSessionId = session?.id;
+  const knownWebCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
+  const webCards = knownWebCards ?? NO_CARDS;
   // State, not a ref: the sentinel can appear with nothing else changing (a
   // finished turn regrouped into more rows), and must get an observer then.
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null);
@@ -696,7 +701,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   useLayoutEffect(() => {
     const position = pendingScrollRestore;
     const rows = transcriptRowsRef.current;
-    if (!position || !rows || searchTarget) return;
+    // An offset taken among inline cards means nothing before their rows are there.
+    if (!position || !rows || searchTarget || knownWebCards === null) return;
     const element = Array.from(rows.children).find((candidate) => (
       candidate instanceof HTMLElement && candidate.dataset.entryId === position.anchorEntryId
     ));
@@ -709,7 +715,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       scrollToBottom("instant");
       setPendingScrollRestore(null);
     }
-  }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
+  }, [entryIds, knownWebCards, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
 
   useEffect(() => {
     if (!searchTarget || loading) return;
@@ -961,14 +967,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       root.style.removeProperty("--chat-scrollbar");
     };
   }, [scrollContainerRef, transcriptShown]);
-  const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
-  const webCardSessionId = session?.id;
-  const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
     webCardSessionId && messageCwd && webCards.size > 0
-      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, answer: answerWebCard, fallBack: fallBackWebCard }
+      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, answer: answerWebCard, send: sendCardMessage, fallBack: fallBackWebCard }
       : null
-  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardWaits, webCards]);
+  ), [answerWebCard, fallBackWebCard, messageCwd, sendCardMessage, webCardSessionId, webCardWaits, webCards]);
+  const hasInlineCards = useMemo(() => [...webCards.values()].some((card) => card.inline), [webCards]);
+  // The inline cards of the reply being streamed, as `id<tab>name` lines: it changes once per call.
+  const selectStreamingCards = useCallback((state: StreamingState) => (state.streamingMessage?.content ?? [])
+    .flatMap((block) => block?.type === "toolCall" && block.toolCallId && webCards.get(block.toolName)?.inline ? [`${block.toolCallId}\t${block.toolName}`] : [])
+    .join("\n"), [webCards]);
+  const streamingCards = useStreamingSelector(streamingStore, selectStreamingCards);
   const promptAnchorSpacerRef = useRef<HTMLDivElement | null>(null);
   const promptAnchorSpacerHeightRef = useRef(0);
   const promptAnchorMeasureFrameRef = useRef<number | null>(null);
@@ -1068,6 +1077,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     promptAnchorUpdateRef.current?.();
   }, []);
   useLayoutEffect(updatePromptAnchor, [isStreaming, hasStreamingContent, updatePromptAnchor]);
+  // An inline card grows on its own, after the chunk or the reload that drew it. One the person
+  // is using opens under their pointer: the tail is not followed away from it.
+  const onInlineCardHeight = useCallback((inUse: boolean) => {
+    updatePromptAnchor();
+    if (!inUse) followStreamOutput();
+  }, [followStreamOutput, updatePromptAnchor]);
 
   const availableThinkingLevels = displayModelValue
     ? (modelThinkingLevels[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
@@ -1350,10 +1365,29 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               };
 
               const rendered: ReactNode[] = [];
+              const streamingReply = isStreaming && hasStreamingContent
+                ? <StreamingReply key="streaming-reply" store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} />
+                : null;
+              // Always direct children of the rows, under one key and in the calls' order: a card's
+              // frame then never moves, whatever its message turns into (InlineCardRow).
+              let inlineCardRows = 0;
+              const pushInlineCards = (idx: number) => {
+                const message = messages[idx];
+                if (message.role !== "assistant") return;
+                const stopped = message.stopReason === "aborted" || message.stopReason === "error";
+                for (const block of message.content) {
+                  if (block.type !== "toolCall" || !webCards.get(block.toolName)?.inline) continue;
+                  const result = toolResultsMap.get(block.toolCallId);
+                  if (stopped && !result) continue;
+                  inlineCardRows += 1;
+                  rendered.push(<InlineCardRow key={`inline-card-${block.toolCallId}`} toolCallId={block.toolCallId} toolName={block.toolName} store={streamingStore} block={block} result={result} onHeight={onInlineCardHeight} />);
+                }
+              };
               for (let idx = displayOffset; idx < messages.length;) {
                 const hasAnchor = isAnchor(idx);
                 if (!hasAnchor && (idx !== 0 || idx === sideHistory.boundaryIndex)) {
                   rendered.push(renderMessage(idx));
+                  pushInlineCards(idx);
                   idx += 1;
                   continue;
                 }
@@ -1380,6 +1414,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (isLiveTail) {
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
+                    pushInlineCards(renderIdx);
                   }
                   idx = endIdx;
                   continue;
@@ -1458,6 +1493,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   );
                 }
 
+                // Out of the fold and above the answer, where they stood while the turn ran.
+                for (let cardIdx = userIdx + 1; cardIdx <= finalAssistantIdx; cardIdx++) pushInlineCards(cardIdx);
+
                 if (finalAnswerMessage) {
                   // Each tool call is stored as its own assistant entry, so the
                   // final answer alone carries no record of what the turn wrote.
@@ -1481,10 +1519,21 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 }
                 for (let renderIdx = finalAssistantIdx + 1; renderIdx < endIdx; renderIdx++) {
                   rendered.push(renderMessage(renderIdx));
+                  pushInlineCards(renderIdx);
                 }
                 idx = endIdx;
               }
-              const { startIndex } = getVisibleRenderWindow(rendered.length, visibleCount);
+              // Where a call may bring an inline card, the reply is a row from its start: ahead of
+              // that card's own row, and never moved there, which would fold what was opened in it.
+              const replyInRows = hasInlineCards && streamingReply !== null;
+              if (replyInRows) rendered.push(streamingReply);
+              if (streamingCards) {
+                for (const line of streamingCards.split("\n")) {
+                  const [toolCallId, toolName] = line.split("\t");
+                  rendered.push(<InlineCardRow key={`inline-card-${toolCallId}`} toolCallId={toolCallId} toolName={toolName} store={streamingStore} onHeight={onInlineCardHeight} />);
+                }
+              }
+              const { startIndex } = getVisibleRenderWindow(rendered.length, visibleCount + inlineCardRows + (replyInRows ? 1 : 0));
               const hasMore = startIndex > 0 || (!sideHistory.collapsed && hasEarlierMessages);
               return (
                 <>
@@ -1494,13 +1543,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     </div>
                   )}
                   <div ref={attachTranscriptRows} className="transcript-rows">{rendered.slice(startIndex)}</div>
+                  {!replyInRows && streamingReply}
                 </>
               );
             })()}
-            {isStreaming && hasStreamingContent && (
-              <StreamingReply store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} />
-            )}
-
             {(agentRunning || isCompacting) && !hasStreamingContent && (agentPhase || isCompacting) && (
               <div className="break-words py-2 text-[13px] text-text-muted">
                 <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase, t, isCompacting, (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0))}</span>

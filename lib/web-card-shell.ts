@@ -31,6 +31,8 @@ export const WEB_CARD_THEME_VARIABLES = [
 export const WEB_CARD_MAX_MESSAGE_CHARS = 64 * 1024;
 /** The tallest a card's frame grows before it scrolls inside. */
 export const WEB_CARD_MAX_HEIGHT = 720;
+/** An inline card is read in place, not in a scroller of its own: only a runaway one is cut. */
+export const WEB_CARD_INLINE_MAX_HEIGHT = 2400;
 /** How long a card has to load its module and call back before the page gives up on it. */
 export const WEB_CARD_READY_TIMEOUT_MS = 5000;
 
@@ -39,6 +41,8 @@ export type WebCardTool = {
   name: string;
   args: unknown;
   status: "running" | "done" | "error";
+  /** `args` hold what the model has written so far. */
+  partial?: true;
   result?: { content: unknown; details?: unknown };
 };
 
@@ -51,6 +55,8 @@ export type WebCardSnapshot = {
   colorScheme: "light" | "dark";
   locale: string;
   waiting: boolean;
+  /** `send()` works though nothing waits: an inline card whose extension takes messages. */
+  interactive?: true;
 };
 
 export type WebCardHostMessage =
@@ -139,6 +145,7 @@ const SHELL_SCRIPT = `
       colorScheme: snapshot.colorScheme,
       locale: snapshot.locale,
       waiting: snapshot.waiting === true,
+      interactive: snapshot.interactive === true,
       done: function (value) {
         if (!state || !state.waiting) return false;
         state = Object.assign({}, state, { waiting: false });
@@ -152,7 +159,7 @@ const SHELL_SCRIPT = `
         return true;
       },
       send: function (message) {
-        if (!state || !state.waiting) return false;
+        if (!state || !(state.waiting || state.interactive)) return false;
         post({ type: "pi-web-card:message", message: message });
         return true;
       }

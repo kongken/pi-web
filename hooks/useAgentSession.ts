@@ -230,6 +230,8 @@ export interface UseAgentSessionOptions {
   t: Translate;
 }
 
+/** The message a card's button sent, with a run to start, shows within this. */
+const CARD_PROMPT_WINDOW_MS = 15_000;
 // Session id -> user entry being edited. ChatWindow remounts per session, so a
 // pending edit lives here as long as that session's in-memory draft does.
 const pendingHistoryEdits = new Map<string, string>();
@@ -390,7 +392,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     openExtensionUiCount, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis,
     extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, webCardWaits, webCardFallbacks, webCardsRevision,
     handleExtensionUiRequest, removeExtensionDialog, extensionUiConnected, dropExtensionUiRequests, applyExtensionDisplays,
-    sendExtensionCustomInput, resizeExtensionCustomUi, answerWebCard, messageWebCard, fallBackWebCard,
+    sendExtensionCustomInput, resizeExtensionCustomUi, answerWebCard, messageWebCard, messageToolCard, fallBackWebCard,
   } = useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, chatInputRef: opts.chatInputRef });
   // The id commands go to, as state: a fresh composer's session has one before the page's
   // `session` does (its first prompt may still be out, held by a command's custom UI).
@@ -1420,6 +1422,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onError: (error) => console.error("Failed to read a message sent while idle:", error),
   });
 
+  /** When an inline card last sent a message while no run went. */
+  const cardMessageAtRef = useRef(0);
   const handleAgentEvent = useCallback((event: AgentWireEvent) => {
     if (endedSessionRef.current) return;
     switch (event.type) {
@@ -1620,6 +1624,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const delivered = normalizeToolCalls(completed);
           const deliveredKey = userMessageKey(delivered);
           const optimisticKey = optimisticUserMessageKeyRef.current;
+          // The message a card's button sent, from anywhere in the transcript: go to it, as to a typed one.
+          if (!optimisticKey && Date.now() - cardMessageAtRef.current < CARD_PROMPT_WINDOW_MS) onPromptSent?.();
+          cardMessageAtRef.current = 0;
           optimisticUserMessageKeyRef.current = null;
           const bubble = optimisticKey === deliveredKey ? optimisticUserMessageRef.current : null;
           deliveredUserMessageRef.current = { timestamp: delivered.timestamp, messages: bubble ? [bubble, delivered] : [delivered] };
@@ -1801,8 +1808,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onSessionForked, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onSessionForked, onToolEnd, opts.chatInputRef, onPromptSent, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
+
+  const sendCardMessage = useCallback(async (toolCallId: string, message: unknown) => {
+    // One sent into a run waits in its queue; the reader stays where they are.
+    cardMessageAtRef.current = agentRunningRef.current ? 0 : Date.now();
+    if (!await messageToolCard(toolCallId, message)) cardMessageAtRef.current = 0;
+  }, [messageToolCard]);
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
     const trimmedMessage = message.trim();
@@ -2690,7 +2703,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isCompacting, compactError, compactResult, currentModel, displayModel, modelSwitching, sessionStats, autoCompactionEnabled,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,
-    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
+    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, sendCardMessage, fallBackWebCard, commandSessionId,
     isAutoModelSelection: isNew && newSessionModel === null,
     isAutoThinkingSelection: isNew && newSessionThinkingLevel === null,
     defaultModel: newSessionDefaultModel,

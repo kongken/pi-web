@@ -11,6 +11,8 @@ export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
   /** The reply being streamed, which a stream opening mid-reply starts from. */
   readonly streamingMessage: Extract<ServerAgentEvent, { type: "message_start" }>["message"] | null | undefined;
+  /** The raw arguments of the calls that reply is still writing, by content index. */
+  readonly openCallArguments?: ReadonlyMap<number, string>;
   isAlive?(): boolean;
   isExtensionShutdownRequested?(): boolean;
   /**
@@ -63,6 +65,20 @@ export const TOOL_UPDATE_COALESCE_MS = 150;
  * tail) or the command's result supersedes one. `*_start` / `*_end` are never dropped: the
  * client's stream reducer creates and finalizes blocks from them.
  */
+type StreamingMessage = Extract<ServerAgentEvent, { type: "message_start" }>["message"];
+
+/** A copy of the reply whose open calls carry their arguments so far, as the page reads them (`partialJson`). */
+function withOpenCallArguments(message: StreamingMessage, open: ReadonlyMap<number, string> | undefined): StreamingMessage {
+  if (!open?.size || message.role !== "assistant") return message;
+  return {
+    ...message,
+    content: message.content.map((block, index) => {
+      const partialJson = open.get(index);
+      return partialJson !== undefined && block.type === "toolCall" ? { ...block, partialJson } : block;
+    }),
+  };
+}
+
 function isDroppableEvent(event: AgentWireEvent): boolean {
   if (event.type === "tool_execution_update" || event.type === "bash_output") return true;
   if (event.type !== "message_update") return false;
@@ -352,7 +368,7 @@ export function createAgentEventStream(
           for (const event of session.extensionFrameEvents?.() ?? []) forwardEvent(event, snapshot);
           for (const event of bufferedEvents) forwardEvent(event, snapshot);
           if (snapshot !== undefined && snapshot !== null) {
-            forwardEvent({ type: "message_start", message: snapshot }, undefined);
+            forwardEvent({ type: "message_start", message: withOpenCallArguments(snapshot, session.openCallArguments) }, undefined);
           }
           snapshotPublished = true;
         } catch (error) {

@@ -5,6 +5,7 @@
 // `createExtensionUiContext()` to pi's extension runner, and routes the page's
 // answers and input to it; the host reaches the session only through `options`.
 
+import { refusal } from "./errors";
 import type { PiWebAgentEvent } from "./agent-events";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
@@ -16,6 +17,7 @@ import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepar
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, MAX_CUSTOM_UI_COLUMNS, MIN_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
 import {
   rememberWebCards,
+  type WebCardCall,
   resolveWebCardModule,
   resolveWebCards,
   WebPluginHost,
@@ -138,6 +140,18 @@ export interface ExtensionUiHostOptions {
 
 /** A footer or header is drawn again this long after the session last moved, at most once. */
 const EXTENSION_FRAME_RENDER_DELAY_MS = 100;
+
+function findToolCall(branch: readonly unknown[], toolCallId: string): WebCardCall | null {
+  let details: unknown;
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const message = (branch[index] as { message?: { role?: string; content?: unknown; toolCallId?: string; details?: unknown } }).message;
+    if (message?.role === "toolResult" && message.toolCallId === toolCallId) details = message.details;
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    const block = message.content.find((item: { type?: string; id?: string }) => item.type === "toolCall" && item.id === toolCallId) as { name: string; arguments: unknown } | undefined;
+    if (block) return { toolCallId, toolName: block.name, args: block.arguments, ...(details !== undefined ? { details } : {}) };
+  }
+  return null;
+}
 
 export class ExtensionUiHost {
   readonly pendingUiResponses = new Map<string, PendingUiResponse>();
@@ -584,7 +598,29 @@ export class ExtensionUiHost {
    */
   getWebCards(): Map<string, WebCard> {
     if (!this.options.webPlugins) return new Map();
-    return resolveWebCards(this.options.webPlugins.getRegistrations(), this.options.getAllTools());
+    const cards = resolveWebCards(this.options.webPlugins.getRegistrations(), this.options.getAllTools());
+    for (const [tool, card] of cards) cards.set(tool, { ...card, ...this.options.webPlugins.getDisplay(tool) });
+    return cards;
+  }
+
+  /**
+   * An inline card's `send(message)`: its extension's `onMessage` gets it with the call it came
+   * from, looked up on this branch and never taken from the page. What it does then (a user
+   * message, a state change) is the extension's, as for a command's card.
+   */
+  async sendToolCardMessage(toolCallId: unknown, message: unknown, branch: readonly unknown[]): Promise<void> {
+    const call = typeof toolCallId === "string" ? findToolCall(branch, toolCallId) : null;
+    if (!call || !this.getWebCards().has(call.toolName)) throw refusal("No card for this call", 404);
+    const handler = this.options.webPlugins?.getMessageHandler(call.toolName);
+    if (!handler) throw refusal("This card takes no messages", 409);
+    const json = JSON.stringify(message);
+    if (json === undefined || json.length > WEB_CARD_MAX_MESSAGE_CHARS) throw refusal("Card message is not JSON within 64 KiB", 400);
+    await handler(JSON.parse(json) as unknown, call);
+  }
+
+  /** A reload is about to run the extensions' registrations again. */
+  resetWebCards(): void {
+    this.options.webPlugins?.reset();
   }
 
   rememberCwdWebCards(): void {

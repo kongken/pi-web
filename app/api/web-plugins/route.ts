@@ -35,7 +35,10 @@ export async function GET(request: Request) {
 
   if (tool === null) {
     return NextResponse.json(
-      { cards: Array.from(cards.keys()).sort() },
+      {
+        cards: Array.from(cards.keys()).sort(),
+        display: Object.fromEntries(Array.from(cards.values(), ({ tool, inline, streaming, interactive }) => [tool, { inline, streaming, interactive }])),
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   }

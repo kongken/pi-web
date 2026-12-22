@@ -22,7 +22,21 @@ export type WebPluginEventBus = {
   on(channel: string, handler: (data: unknown) => void): () => void;
 };
 
-export type WebCardRegistration = { tool: string; entry: string };
+/** How a tool's card shows, from its registration (ADR 0008, "An inline card"). */
+export type WebCardDisplay = {
+  /** Its own transcript row, open, outside Process details. */
+  inline?: true;
+  /** Drawn while the call's arguments are still being written (`card.tool.partial`). */
+  streaming?: true;
+  /** `card.send()` works at any time and reaches the extension's `onMessage`. */
+  interactive?: true;
+};
+
+/** The call a card message came from, as the session file holds it. */
+export type WebCardCall = { toolCallId: string; toolName: string; args: unknown; details?: unknown };
+export type ToolCardMessageHandler = (message: unknown, call: WebCardCall) => unknown;
+
+export type WebCardRegistration = { tool: string; entry: string } & WebCardDisplay & { onMessage?: ToolCardMessageHandler };
 
 /** A card's module: read only inside its extension's own folder. */
 export type WebCardModuleRef = {
@@ -32,7 +46,7 @@ export type WebCardModuleRef = {
   entry: string;
 };
 
-export type WebCard = WebCardModuleRef & { tool: string };
+export type WebCard = WebCardModuleRef & { tool: string } & WebCardDisplay;
 
 /** Where a command's card shows: in the extension panel's place, or in a right-panel tab. */
 export type WebCardPlacement = "float" | "panel";
@@ -62,9 +76,16 @@ function isEntry(entry: unknown): entry is string {
 
 export function parseToolCardMessage(data: unknown): WebCardRegistration | null {
   if (!data || typeof data !== "object") return null;
-  const { tool, entry } = data as { tool?: unknown; entry?: unknown };
+  const { tool, entry, display, streaming, onMessage } = data as Record<string, unknown>;
   if (!isWebCardToolName(tool) || !isEntry(entry)) return null;
-  return { tool, entry };
+  const inline = display === "inline";
+  return {
+    tool,
+    entry,
+    ...(inline ? { inline } : {}),
+    ...(inline && streaming === true ? { streaming } : {}),
+    ...(inline && typeof onMessage === "function" ? { interactive: true, onMessage: onMessage as ToolCardMessageHandler } : {}),
+  };
 }
 
 export function parseClaimMessage(data: unknown): WebCardClaim | null {
@@ -93,18 +114,22 @@ export function parseClaimMessage(data: unknown): WebCardClaim | null {
 
 /**
  * The host one session's resource loader shares its event bus with. It subscribes before
- * extensions load, so their default exports' registrations are heard; a reload runs them
- * again and the last registration for a tool wins. Claims are answered by the wrapper,
+ * extensions load, so their default exports' registrations are heard; a reload starts from
+ * none (`reset()`) and runs them again, and the last registration for a tool wins. Claims are answered by the wrapper,
  * which knows the custom request being opened.
  */
 export class WebPluginHost {
   private readonly registrations = new Map<string, string>();
+  private readonly displays = new Map<string, WebCardDisplay & { onMessage?: ToolCardMessageHandler }>();
   private claimHandler: ((claim: WebCardClaim) => void) | null = null;
 
   constructor(bus: WebPluginEventBus) {
     bus.on(WEB_CARD_CHANNEL, (data) => {
       const registration = parseToolCardMessage(data);
-      if (registration) this.registrations.set(registration.tool, registration.entry);
+      if (!registration) return;
+      const { tool, entry, ...display } = registration;
+      this.registrations.set(tool, entry);
+      this.displays.set(tool, display);
     });
     bus.on(WEB_CLAIM_CHANNEL, (data) => {
       const claim = parseClaimMessage(data);
@@ -114,6 +139,21 @@ export class WebPluginHost {
 
   onClaim(handler: ((claim: WebCardClaim) => void) | null): void {
     this.claimHandler = handler;
+  }
+
+  /** Before a reload: what the extensions no longer register is gone, and no old handler is called. */
+  reset(): void {
+    this.registrations.clear();
+    this.displays.clear();
+  }
+
+  getDisplay(tool: string): WebCardDisplay {
+    const { inline, streaming, interactive } = this.displays.get(tool) ?? {};
+    return { ...(inline ? { inline } : {}), ...(streaming ? { streaming } : {}), ...(interactive ? { interactive } : {}) };
+  }
+
+  getMessageHandler(tool: string): ToolCardMessageHandler | undefined {
+    return this.displays.get(tool)?.onMessage;
   }
 
   getRegistrations(): ReadonlyMap<string, string> {

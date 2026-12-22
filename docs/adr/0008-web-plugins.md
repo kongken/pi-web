@@ -13,6 +13,9 @@ Amended 2026-12-01: a command's `custom()` can claim a card too, and choose to
 float like the extension panel or stay in a right-panel tab (see "A command's
 card", implemented).
 
+Amended 2026-12-22 (this fork): a tool's card can be inline, which changes point 6 for it, and
+its buttons work after its call (see "An inline card", implemented).
+
 ## Context
 
 - **Forks carry their changes in the core files.** On 2026-11-28, 58 of the 150
@@ -102,8 +105,8 @@ card", implemented).
      session's resource loader (`eventBus` in `DefaultResourceLoaderOptions`) and
      subscribes before extensions load. pi caches extension modules but runs their
      factories on every load, so each session, and each reload, registers again.
-     The last registration for a tool wins: a reload sends the same one again, so
-     nothing has to be cleared.
+     The last registration for a tool wins, and a reload starts from none: a card an
+     extension stopped registering is gone.
    - **When a card is active.** A registration is resolved when it is used, not
      when it is sent. It is active only while the session has a tool of that name.
      Its `entry` resolves against that tool's own root, found from the tool's
@@ -325,6 +328,49 @@ several rounds through one `custom()`.
 - **What it changes in this ADR.** Point 8's "panels or tabs" becomes one tab,
   opened only by an extension's own `custom()`. CONTRIBUTING's out-of-scope line
   names UI slots beyond an extension's web card.
+
+## An inline card
+
+A tool's card is folded under its call, drawn once the call is complete, and answers only a
+request it claimed. A chart or a dashboard is part of the conversation instead: the person
+should see it without opening anything, watch it being written, and press its buttons later.
+
+- **Three optional fields on the existing message**, and no new channel:
+
+  ```ts
+  pi.events.emit("pi-web/v1/tool-card", {
+    tool: "render", entry: "./card.mjs",
+    display: "inline",              // its own place in the transcript, open
+    streaming: true,                // drawn while the arguments are written
+    onMessage(message, call) { },   // what the card's send() delivers, at any time
+  });
+  ```
+
+  `streaming` and `onMessage` count only with `display: "inline"`. The pi CLI ignores the
+  message, and a Pi Web without this section reads `tool` and `entry` and folds the card.
+- **Its own transcript row.** An iframe that changes parent in the DOM loads again and loses
+  what was typed in it, and a call changes parent twice: from the streaming reply to its stored
+  message, and into Process details when the turn ends. So the card is a direct child of the
+  rows, keyed by its call id, from the first arguments on. This is where point 6 no longer
+  holds: the call's header, status and arguments stay in Process details as they are, and the
+  card stands under the turn's steps, above the answer. An error result draws no card.
+- **Partial arguments** come as `card.tool.args` with `card.tool.partial`, read as pi's TUI reads
+  them (`parseStreamingJson()`). It is opt-in: a card that throws on them would be gone.
+- **Messages at any time.** `card.send(message)` reaches `onMessage(message, call)` once the call
+  has its result, however long after. The call (`toolCallId`, `toolName`, `args`, `details`) is
+  looked up on the session's branch, never taken from the page. What to do with the message is
+  the extension's, usually `pi.sendUserMessage(…, { deliverAs: "followUp" })`. A message to a
+  session with no runtime starts it, as a prompt does.
+- **What the page lets through.** A sandboxed module can post anything, so the page takes a
+  message only while the card has the focus and the browser reports a recent click or key
+  (`navigator.userActivation`), and one per 5 s, about as long as Chrome counts a click as
+  recent. That stops accidents and floods. It is not the person's consent to that message: the
+  model writes both the label and what it sends, so an extension shows what was sent, and asks
+  again before anything destructive.
+- **Loading.** Each frame runs its whole module, so a long chat loads the cards within a screen
+  of the visible part. One that streams or waits loads at once, and a loaded card stays.
+- **Not solved.** What was typed in a card is gone after a page reload. An extension has no way
+  to answer a card's message other than a new turn.
 
 ## Consequences
 

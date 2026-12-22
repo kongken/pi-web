@@ -191,6 +191,20 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
     }
   }, [sessionIdRef]);
 
+  // An inline card's `send(message)` while nothing waits. The POST starts the runtime if none is
+  // live, as a prompt's does. False: refused, which a notice says.
+  const messageToolCard = useCallback(async (toolCallId: string, message: unknown): Promise<boolean> => {
+    const sid = sessionIdRef.current;
+    if (!sid) return false;
+    try {
+      await sendAgentCommand(sid, { type: "web_card_message", toolCallId, message });
+      return true;
+    } catch (e) {
+      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }, [addNotice, sessionIdRef]);
+
   const fallBackWebCard = useCallback((requestId: string) => {
     setWebCardFallbacks((previous) => previous.has(requestId) ? previous : new Set(previous).add(requestId));
   }, []);
@@ -242,6 +256,7 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
     resizeExtensionCustomUi,
     answerWebCard,
     messageWebCard,
+    messageToolCard,
     fallBackWebCard,
   };
 }

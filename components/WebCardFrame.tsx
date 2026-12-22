@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import {
   parseWebCardFrameMessage,
+  WEB_CARD_INLINE_MAX_HEIGHT,
   WEB_CARD_MAX_HEIGHT,
   WEB_CARD_READY_TIMEOUT_MS,
   WEB_CARD_THEME_VARIABLES,
@@ -66,7 +67,22 @@ function useAppTheme() {
   return theme;
 }
 
-export function WebCardFrame({ title, loadModule, tool, props, requestId, fill = false, onAnswer, onMessage, onFallBack, onFailed }: {
+/**
+ * Whether the person is using this card right now. A module can post anything, so the page asks
+ * the browser: a click in a frame activates its ancestors too (for about 5 s in Chrome) and
+ * focuses the frame, and the frame can do neither itself. A browser without `userActivation`
+ * (Safari before 16.4) leaves only the focus.
+ */
+function cardWasJustUsed(frame: HTMLIFrameElement | null): boolean {
+  return frame !== null && document.activeElement === frame && (navigator.userActivation?.isActive ?? true);
+}
+
+/** The shell's own padding: what a card measures before it has drawn anything. */
+const EMPTY_CARD_HEIGHT = 16;
+/** A card that is ready but draws nothing gives up its held height after this. */
+const HOLD_HEIGHT_MS = 500;
+
+export function WebCardFrame({ title, loadModule, tool, props, requestId, fill = false, inline = false, initialHeight = 0, onAnswer, onMessage, onCallMessage, onHeight, onFallBack, onFailed }: {
   /** The frame's accessible name: the tool's or the command card's. */
   title: string;
   /** Fetches the module; a new function loads it again. */
@@ -77,6 +93,13 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   requestId: string | null;
   /** Fill the container's height (a tab) instead of growing with the card. */
   fill?: boolean;
+  /** An inline card: its own row, as tall as its content. */
+  inline?: boolean;
+  /** Its height when it was last shown, held until it draws. */
+  initialHeight?: number;
+  /** What the card sends while nothing waits; without it, that is dropped. */
+  onCallMessage?: (message: unknown) => void;
+  onHeight?: (height: number) => void;
   onAnswer: (requestId: string, value: unknown) => void;
   onMessage?: (requestId: string, message: unknown) => void;
   onFallBack: (requestId: string) => void;
@@ -88,8 +111,17 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const [height, setHeight] = useState(0);
+  const [height, setHeight] = useState(initialHeight);
   const [frameLoaded, setFrameLoaded] = useState(false);
+  // A module is ready before a React card commits its first render. Dropping the held height for
+  // those frames moved everything below, and the clamped scroll read as the person scrolling up.
+  const [holding, setHolding] = useState(initialHeight > 0);
+  if (holding && ready && height > EMPTY_CARD_HEIGHT) setHolding(false);
+  useEffect(() => {
+    if (!holding || !ready) return;
+    const timer = window.setTimeout(() => setHolding(false), HOLD_HEIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [holding, ready]);
   const failedRef = useRef(false);
   const initSentRef = useRef(false);
   const shell = useMemo(() => webCardShellHtml({ fill }), [fill]);
@@ -101,7 +133,8 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
     colorScheme: appTheme.colorScheme,
     locale,
     waiting: requestId !== null,
-  }), [tool, props, appTheme, locale, requestId]);
+    ...(onCallMessage ? { interactive: true as const } : {}),
+  }), [tool, props, appTheme, locale, requestId, onCallMessage]);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const requestIdRef = useRef(requestId);
@@ -137,10 +170,11 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   }, [code, frameLoaded, post]);
 
   useEffect(() => {
-    if (ready || code === null) return;
+    // From when the card is handed over: a busy page may take a while to load the frame itself.
+    if (ready || code === null || !frameLoaded) return;
     const timer = window.setTimeout(() => fail("did not start in time"), WEB_CARD_READY_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [code, fail, ready]);
+  }, [code, fail, frameLoaded, ready]);
 
   useEffect(() => {
     const onFrameMessage = (event: MessageEvent) => {
@@ -155,7 +189,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
           fail(message.message);
           break;
         case "pi-web-card:resize":
-          setHeight(Math.min(message.height, WEB_CARD_MAX_HEIGHT));
+          setHeight(Math.min(message.height, inline ? WEB_CARD_INLINE_MAX_HEIGHT : WEB_CARD_MAX_HEIGHT));
           break;
         case "pi-web-card:answer": {
           const id = requestIdRef.current;
@@ -165,13 +199,19 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
         case "pi-web-card:message": {
           const id = requestIdRef.current;
           if (id) onMessage?.(id, message.message);
+          else if (onCallMessage && cardWasJustUsed(frameRef.current)) onCallMessage(message.message);
           break;
         }
       }
     };
     window.addEventListener("message", onFrameMessage);
     return () => window.removeEventListener("message", onFrameMessage);
-  }, [fail, onAnswer, onMessage]);
+  }, [fail, inline, onAnswer, onMessage, onCallMessage]);
+
+  // After the frame took its height, so a follow of the tail reads the new one.
+  useEffect(() => {
+    if (ready && !holding) onHeight?.(height);
+  }, [height, holding, onHeight, ready]);
 
   useEffect(() => {
     if (ready) post({ type: "pi-web-card:update", card: snapshot });
@@ -193,7 +233,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       style={{
         display: "block",
         width: "100%",
-        height: ready ? (fill ? "100%" : height) : 0,
+        height: ready && !holding ? (fill ? "100%" : height) : initialHeight,
         border: "none",
         background: "transparent",
         colorScheme: appTheme.colorScheme,

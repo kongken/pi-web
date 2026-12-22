@@ -119,6 +119,39 @@ export default function askUserCard(card) {
   shows the extension's own panel, where the TUI component answers it.
 - **Answers** are JSON up to 64 KiB.
 
+### An inline card
+
+By default a tool's card is folded under its call. Three more fields put it in the chat itself:
+
+```js
+pi.events.emit("pi-web/v1/tool-card", {
+  tool: "render_chart",
+  entry: "./web/chart.js",
+  display: "inline",
+  streaming: true,
+  onMessage(message, call) {
+    // call: { toolCallId, toolName, args, details }
+    pi.sendUserMessage(`From the chart: ${message.text}`, { deliverAs: "followUp" });
+  },
+});
+```
+
+- **`display: "inline"`** draws the card open, above the turn's answer and outside Process
+  details, also after a reload. It grows with its content instead of scrolling inside, up to
+  2400 px. The other two fields need it.
+- **`streaming: true`** draws it while the model writes the arguments: `card.tool.partial` is
+  true and `card.tool.args` holds what there is so far. `update()` is called about 12 times a
+  second. Keep what the person typed, and do not throw on half a value.
+- **`onMessage`** makes `card.send(message)` work once the call has its result, now or in a
+  session opened much later. `card.interactive` says whether it does; it is `undefined` in a Pi
+  Web without inline cards. A message goes through only after a click or key in the card, and
+  one per 5 seconds: `send()` returns false in between.
+
+The message is not the person's word for it: the card wrote it. Check it, show what was sent, and
+ask before anything destructive. `card.done()` and a claimed request work as in a folded card.
+
+[`examples/pi-openui`](../examples/pi-openui) is a complete one.
+
 ### A command's card
 
 A command's `ctx.ui.custom()` can be drawn by a card too. No tool registered it,
