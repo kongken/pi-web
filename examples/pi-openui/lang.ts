@@ -91,6 +91,13 @@ export function outline(root: unknown): string[] {
       case "MarkDownRenderer":
         lines.push(...text(props.textMarkdown).split("\n"));
         break;
+      case "Metric":
+        lines.push(`${text(props.label)}: ${[props.value, props.change].map(text).filter(Boolean).join(" ")}${text(props.hint) ? ` (${text(props.hint)})` : ""}`);
+        break;
+      case "TabItem":
+      case "AccordionItem":
+        lines.push(`== ${text(props.trigger)}`);
+        break;
       case "Callout":
         lines.push(`! ${text(props.title)}: ${text(props.description)}`);
         break;

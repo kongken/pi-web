@@ -58,6 +58,31 @@ test("a program reads as plain lines, buttons after the fields", () => {
   ]);
 });
 
+test("every component a signature names is one the model can use", () => {
+  const signatures = lang.reference.split("\n").filter((line) => /^[A-Z]\w*\(/.test(line)).map((line) => line.split(" — ")[0]);
+  const known = new Set(signatures.map((line) => line.slice(0, line.indexOf("("))));
+  const named = signatures.flatMap((line) => line.slice(line.indexOf("(")).replace(/"[^"]*"/g, "").match(/\b[A-Z]\w+/g) ?? []);
+  const builtin = new Set(["ActionExpression", "Record"]);
+  assert.deepEqual([...new Set(named)].filter((name) => !known.has(name) && !builtin.has(name)), []);
+  for (const name of ["Metrics", "Metric", "Tabs", "Accordion"]) assert.ok(known.has(name), name);
+});
+
+test("numbers, tabs and sections are checked and read as lines, with a button found inside them", () => {
+  const board = (metric) => [
+    "root = Stack([numbers, tabs, more])",
+    `numbers = Metrics([${metric}])`,
+    'tabs = Tabs([TabItem("a", "Trend", [LineChart(["Mon"], [Series("ok", [1])])]), TabItem("b", "Act", [Buttons([Button("Go")])])])',
+    'more = Accordion([AccordionItem("n", "Notes", [TextContent("Since noon")])])',
+  ].join("\n");
+  const result = check(lang, board('Metric("Errors", 41, "+12%", "bad", "last hour"), Metric("Pods", "3/3")'), true);
+  assert.equal(result.ok, true, result.problems?.join("\n"));
+  assert.deepEqual(outline(result.program.root), [
+    "Errors: 41 +12% (last hour)", "Pods: 3/3", "== Trend", "[LineChart] Mon", "ok: 1", "== Act", "== Notes", "Since noon",
+  ]);
+  assert.match(problems(board('Metric("Errors")')), /missing required field "\/value"/);
+  assert.match(problems('root = Stack([f])\nf = Form("f", Buttons([Button("Go")]), [FormControl("Pick", Chips("a"))])', true), /Unknown component "Chips"/);
+});
+
 test("an answer is read as untrusted JSON", () => {
   for (const bad of [undefined, null, "yes", [], {}, { type: "open_url", humanFriendlyMessage: "x" }, { type: "continue_conversation" }, { type: "continue_conversation", humanFriendlyMessage: "  " }]) {
     assert.equal(readAnswer(bad), undefined);

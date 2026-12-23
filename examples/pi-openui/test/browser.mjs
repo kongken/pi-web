@@ -31,6 +31,15 @@ warn = Callout("warning", "2 pods restarting", "checkout-api in cluster B")
 chart = LineChart(["09", "10", "11", "12", "13", "14"], [Series("p95 ms", [120, 130, 128, 210, 320, 180]), Series("errors", [2, 3, 2, 18, 41, 9])], "natural")
 table = Table([Col("Service", ["checkout-api", "search"]), Col("Restarts", [7, 0], "number"), Col("State", ["degraded", "ok"])])
 next = Form("next", Buttons([Button("Investigate", @ToAssistant("Investigate checkout-api"))]), [FormControl("Note", Input("note", "Anything to know?"))])`;
+const BOARD = `root = Stack([head, numbers, tabs, more])
+head = CardHeader("Service board", "checkout-api")
+numbers = Metrics([Metric("Errors", 41, "+12%", "bad", "last hour"), Metric("p95", "180 ms", "-140 ms", "good"), Metric("Pods", "3 / 3"), Metric("Requests", "12.4k", "+3%")])
+tabs = Tabs([trend, detail, act])
+trend = TabItem("trend", "Trend", [LineChart(["09", "10", "11"], [Series("errors", [18, 41, 9])])])
+detail = TabItem("detail", "By service", [Table([Col("Service", ["api", "web"]), Col("Errors", [30, 11], "number")])])
+act = TabItem("act", "Act", [form])
+form = Form("act", Buttons([Button("Apply", @ToAssistant("Apply the change"))]), [FormControl("Options", SwitchGroup("options", [SwitchItem("Drain first", "Move traffic away", "drain")]))])
+more = Accordion([AccordionItem("notes", "Notes", [TextContent("Since the noon release.")]), AccordionItem("links", "Runbook", [TextContent("Restart one pod at a time.")])])`;
 const SMALL = (n) => `root = Stack([head, chart])
 head = CardHeader("Chart ${n}")
 chart = BarChart(["a", "b"], [Series("n", [${n}, 2])])`;
@@ -45,6 +54,7 @@ function reply(messages) {
   const text = typeof last.content === "string" ? last.content : (last.content ?? []).map((part) => part.text ?? "").join("");
   if (last.role === "tool") return { text: "Done." };
   if (text.includes("form please")) return { calls: [["ask_openui", "Where to deploy", FORM]] };
+  if (text.includes("board please")) return { calls: [["render_openui", "Service board", BOARD]] };
   if (text.includes("held chart please")) return { calls: [["render_openui", "Deploy health", CHART]], held: true };
   if (text.includes("chart please")) return { calls: [["render_openui", "Deploy health", CHART]] };
   if (text.includes("many please")) return { calls: Array.from({ length: MANY }, (_, n) => ["render_openui", `Chart ${n}`, SMALL(n)]), fast: true };
@@ -243,9 +253,35 @@ try {
   assert.ok(Math.abs(await gap()) <= 2, `back ${await gap()} px above the end`);
   step("back from another session at the end of the chat");
 
+  // A dashboard: numbers, tabs and sections, and a field inside a tab.
+  await say("board please");
+  const board = page.frameLocator(RENDER).last();
+  await board.getByText("180 ms", { exact: true }).waitFor();
+  await settled();
+  const boardFrame = page.locator(RENDER).last();
+  await boardFrame.scrollIntoViewIfNeeded();
+  // Written to its end, it still shows the first tab and closed sections.
+  assert.equal(await board.getByRole("tab", { name: "Trend" }).getAttribute("aria-selected"), "true");
+  assert.equal(await board.getByText("Restart one pod at a time.").count(), 0);
+  await shot("8-board");
+  await board.getByRole("tab", { name: "By service" }).click();
+  await board.getByRole("cell", { name: "web" }).waitFor();
+  await board.getByRole("button", { name: "Runbook" }).click();
+  await board.getByText("Restart one pod at a time.").waitFor();
+  await board.getByRole("tab", { name: "Act" }).click();
+  await board.getByRole("switch").click();
+  await delay(300);
+  await shot("9-board-act");
+  calls = requests.length;
+  await board.getByRole("button", { name: "Apply" }).click();
+  await page.getByText(/Heard: From the card "Service board"/).waitFor();
+  assert.match(said(requests.at(-1)), /Apply the change.*options.*drain.*true/);
+  await settled();
+  step("a dashboard's numbers, tabs, sections and a switch work");
+
   // A long chat loads the cards near the screen, the rest as they come near.
   await say("many please");
-  await page.getByText("Done.").nth(3).waitFor();
+  await page.getByText("Done.").nth(4).waitFor();
   await settled();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator("[data-inline-card]").nth(MANY - 1).waitFor({ state: "attached" });
