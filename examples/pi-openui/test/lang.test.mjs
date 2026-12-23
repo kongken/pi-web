@@ -17,6 +17,8 @@ test("the reference has the syntax and signatures, and nothing about a whole-rep
   assert.match(lang.reference, /\nTable\(columns: Col\[\]\)/);
   assert.match(lang.reference, /@ToAssistant/);
   assert.doesNotMatch(lang.reference, /ENTIRE response/);
+  // Its own signatures, where OpenUI's leave a model guessing which axis is which.
+  assert.match(lang.reference, /\nHorizontalBarChart\([^)]*valueLabel\?: string\)/);
   assert.ok(lang.reference.length < 12_000, `${lang.reference.length} characters`);
 });
 

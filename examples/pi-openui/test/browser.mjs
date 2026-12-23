@@ -22,8 +22,12 @@ mkdirSync(project);
 
 const FORM = `root = Stack([head, form])
 head = CardHeader("Deploy checkout-api", "Pick where and how")
-form = Form("deploy", Buttons([Button("Deploy", @ToAssistant("Deploy it", {service: "checkout-api"}), "primary"), Button("Cancel", @ToAssistant("Cancel the deploy"), "secondary")]), [region, note])
+form = Form("deploy", Buttons([Button("Deploy", @ToAssistant("Deploy it", {service: "checkout-api"}), "primary"), Button("Cancel", @ToAssistant("Cancel the deploy"), "secondary")]), [region, days, day, owner, note])
+$owner = "lin"
+owner = FormControl("Owner", Input("owner", "", "text", null, $owner))
 region = FormControl("Region", RadioGroup("region", [RadioItem("EU", "Frankfurt", "eu"), RadioItem("US", "Virginia", "us")], null, {required: true}))
+days = FormControl("Keep days", Slider("days", "discrete", 1, 30, 1, [7], null, {required: true}))
+day = FormControl("Day", DatePicker("day", "single", {required: true}))
 note = FormControl("Note", Input("note", "Anything to add?"))`;
 const CHART = `root = Stack([head, warn, chart, table, next])
 head = CardHeader("Deploy health", "last 6 hours")
@@ -31,12 +35,13 @@ warn = Callout("warning", "2 pods restarting", "checkout-api in cluster B")
 chart = LineChart(["09", "10", "11", "12", "13", "14"], [Series("p95 ms", [120, 130, 128, 210, 320, 180]), Series("errors", [2, 3, 2, 18, 41, 9])], "natural")
 table = Table([Col("Service", ["checkout-api", "search"]), Col("Restarts", [7, 0], "number"), Col("State", ["degraded", "ok"])])
 next = Form("next", Buttons([Button("Investigate", @ToAssistant("Investigate checkout-api"))]), [FormControl("Note", Input("note", "Anything to know?"))])`;
-const BOARD = `root = Stack([head, numbers, tabs, more])
+const BOARD = `root = Stack([head, down, numbers, tabs, more])
 head = CardHeader("Service board", "checkout-api")
+down = Callout("error", "Pods down", "checkout-api in cluster B")
 numbers = Metrics([Metric("Errors", 41, "+12%", "bad", "last hour"), Metric("p95", "180 ms", "-140 ms", "good"), Metric("Pods", "3 / 3"), Metric("Requests", "12.4k", "+3%")])
 tabs = Tabs([trend, detail, act])
 trend = TabItem("trend", "Trend", [LineChart(["09", "10", "11"], [Series("errors", [18, 41, 9])])])
-detail = TabItem("detail", "By service", [Table([Col("Service", ["api", "web"]), Col("Errors", [30, 11], "number")])])
+detail = TabItem("detail", "By service", [HorizontalBarChart(["a", "b", "c", "d", "e", "f", "g", "h"], [Series("now", [8, 7, 6, 5, 4, 3, 2, 1]), Series("before", [1, 2, 3, 4, 5, 6, 7, 8])], "grouped", "errors"), Table([Col("Service", ["api", "web"]), Col("Errors", [30, 11], "number")])])
 act = TabItem("act", "Act", [form])
 form = Form("act", Buttons([Button("Apply", @ToAssistant("Apply the change"))]), [FormControl("Options", SwitchGroup("options", [SwitchItem("Drain first", "Move traffic away", "drain")]))])
 more = Accordion([AccordionItem("notes", "Notes", [TextContent("Since the noon release.")]), AccordionItem("links", "Runbook", [TextContent("Restart one pod at a time.")])])`;
@@ -115,7 +120,7 @@ try {
     assert.ok(Date.now() < deadline, "The dev server did not start: see server.log");
   }
   browser = await chromium.launch({ channel: process.env.PI_OPENUI_CHANNEL ?? "chrome" });
-  const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "en-US" })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "en-US", timezoneId: "Asia/Shanghai" })).newPage();
   page.setDefaultTimeout(45_000);
   const warnings = [];
   page.on("console", (message) => { if (["error", "warning"].includes(message.type())) warnings.push(message.text()); });
@@ -151,11 +156,17 @@ try {
   await deploy.click();
   await delay(500);
   assert.equal(requests.length, calls, "a required field left empty must not answer");
+  // The slider's value is on the screen, so it counts as filled in.
+  assert.equal(await form.getByText("This field is required").count(), 2);
   await form.getByText("Frankfurt").click();
+  await form.locator('input[type="date"]').fill("2026-12-24");
   await form.getByPlaceholder("Anything to add?").fill("after lunch");
   await deploy.click();
   await page.getByText("Done.").first().waitFor();
   assert.match(said(requests.at(-1)), /Deploy it.*region.*eu.*after lunch.*checkout-api/);
+  assert.match(said(requests.at(-1)), /days.*\[7\]/, "a value nobody changed is still an answer");
+  assert.match(said(requests.at(-1)), /owner.*lin/, "a $variable goes with the form it stands in");
+  assert.match(said(requests.at(-1)), /day.*2026-12-24[^T]/, "a day, not an instant that is another day in UTC");
   await settled();
   await form.getByText("Answered: Deploy it").waitFor();
   assert.equal(await form.getByPlaceholder("Anything to add?").inputValue(), "after lunch");
@@ -266,6 +277,12 @@ try {
   await shot("8-board");
   await board.getByRole("tab", { name: "By service" }).click();
   await board.getByRole("cell", { name: "web" }).waitFor();
+  const look = await board.locator("body").evaluate((body) => ({
+    colors: new Set([...body.querySelectorAll(".openui-chart-legend-item-indicator")].map((item) => getComputedStyle(item).backgroundColor)).size,
+    hidden: [...body.querySelectorAll('[class*="horizontal-bar-chart"]')].filter((box) => /auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1).length,
+    error: body.querySelectorAll(".openui-callout-danger").length,
+  }));
+  assert.deepEqual(look, { colors: 2, hidden: 0, error: 1 }, "each series has its color, every row shows, an error is red");
   await board.getByRole("button", { name: "Runbook" }).click();
   await board.getByText("Restart one pod at a time.").waitFor();
   await board.getByRole("tab", { name: "Act" }).click();

@@ -1,11 +1,14 @@
 // What OpenUI's library does not have as this package needs it: a headline number that is one
-// call, and shorter signatures for containers that name every component they may hold.
+// call, shorter signatures for containers that name every component they may hold, and a few
+// components that lose something of what the model wrote.
 import { defineComponent } from "@openuidev/react-lang";
 import * as accordion from "@openuidev/react-ui/Accordion";
 import * as tabs from "@openuidev/react-ui/Tabs";
 import { openuiLibrary } from "@openuidev/react-ui/genui-lib";
-import { useState } from "react";
+import { cloneElement, useState } from "react";
 import { z } from "zod/v4";
+import { charts } from "./charts.jsx";
+import { fields } from "./fields.jsx";
 
 const official = openuiLibrary.components;
 
@@ -88,12 +91,52 @@ const Accordion = defineComponent({
   ),
 });
 
+// A row of charts or notes puts them beside each other where they fit: see theme.css.
+const Stack = defineComponent({
+  ...official.Stack,
+  component: (input) => cloneElement(official.Stack.component(input), { className: `pi-stack ${input.props.direction ?? "column"}` }),
+});
+
+const TextContent = defineComponent({
+  ...official.TextContent,
+  component: (input) => cloneElement(official.TextContent.component(input), { className: "pi-text" }),
+});
+
+// Theirs draws an error in the color of a warning.
+const Callout = defineComponent({
+  name: "Callout",
+  description: "A note that stands out",
+  props: official.Callout.props.omit({ visible: true }),
+  component: (input) => {
+    const drawn = official.Callout.component(input);
+    return input.props.variant === "error" ? cloneElement(drawn, { variant: "danger" }) : drawn;
+  },
+});
+
+const Steps = defineComponent({
+  ...official.Steps,
+  description: "A numbered list of steps or a timeline; it numbers them itself, so titles carry no number",
+});
+
+/** About 14 Chinese characters: from here a cell's text wraps, below it stays on one line. */
+const isLong = (text) => [...text].reduce((width, char) => width + (char > "\u2e7f" ? 2 : 1), 0) > 28;
+// Theirs never wraps a cell, so a table of sentences shows one column and hides the rest.
+const Table = defineComponent({
+  ...official.Table,
+  component: ({ props, renderNode }) => official.Table.component({
+    props: { ...props, columns: props.columns?.map((column) => (Array.isArray(column?.props?.data)
+      ? { ...column, props: { ...column.props, data: column.props.data.map((cell) => (typeof cell === "string" && isLong(cell) ? { long: cell } : cell)) } }
+      : column)) },
+    renderNode: (cell) => (typeof cell?.long === "string" ? <div className="pi-long">{cell.long}</div> : renderNode(cell)),
+  }),
+});
+
 // Theirs also names the inputs this package leaves out, which a model then tries.
 const INPUTS = ["Input", "TextArea", "Select", "DatePicker", "Slider", "CheckBoxGroup", "RadioGroup", "SwitchGroup"];
 const FormControl = defineComponent({
   name: "FormControl",
   description: official.FormControl.description,
-  props: z.object({ label: z.string(), input: z.union(INPUTS.map((name) => official[name].ref)), hint: z.string().optional() }),
+  props: z.object({ label: z.string(), input: z.union(INPUTS.map((name) => (fields[name] ?? official[name]).ref)), hint: z.string().optional() }),
   component: official.FormControl.component,
 });
 const Form = defineComponent({
@@ -103,4 +146,4 @@ const Form = defineComponent({
   component: official.Form.component,
 });
 
-export const own = { Metric, Metrics, TabItem, Tabs, AccordionItem, Accordion, FormControl, Form };
+export const own = { Stack, TextContent, Callout, Steps, Table, Metric, Metrics, TabItem, Tabs, AccordionItem, Accordion, FormControl, Form, ...charts, ...fields };

@@ -97,7 +97,11 @@ export default function openui(pi: ExtensionAPI) {
       "Draw charts, tables and dashboards written in OpenUI Lang in the chat, without waiting. A button pressed there, now or "
       + "later, comes back as the user's next message.",
     promptSnippet: "Draw a chart, table or dashboard for the user",
-    promptGuidelines: [`After ${RENDER}, say in a sentence or two what it shows; do not repeat its data.`],
+    promptGuidelines: [
+      `After ${RENDER}, say in a sentence or two, in the user's language, what it shows; do not repeat its data.`,
+      `Each ${RENDER} call adds a card and changes none, so work out totals and averages before the call.`,
+      "OpenUI has no arrows: write a flowchart or another diagram as a mermaid code block in the reply instead.",
+    ],
     parameters: Parameters,
     exposure: "model-only",
     async execute(_toolCallId, params) {

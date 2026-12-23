@@ -47,8 +47,11 @@ program goes back to the model as an error.
 - **No network in a card.** No remote images, and `Query` / `Mutation` are refused: the data has to be in the program.
   `@OpenUrl` shows the address to copy.
 - **A program is at most 60 KiB** as JSON, and a card in the chat scrolls past 2400 px.
-- **39 components**, listed in `src/library.js`: OpenUI's own, and the headline numbers in `src/components.jsx`. Code is not highlighted and formulas stay as written: Pi Web
-  takes a card of at most 2 MiB.
+- **39 components**, listed in `src/library.js`: OpenUI's own, the headline numbers in `src/components.jsx`, and
+  changes to OpenUI's where it lost something: charts in `src/charts.jsx`, inputs in `src/fields.jsx`. Code is not
+  highlighted and formulas stay as written: Pi Web takes a card of at most 2 MiB.
+- **Tabs that were never opened** answer nothing: put a form's fields outside them.
+- **No arrows.** The model is told to write flowcharts as Mermaid in its reply, which Pi Web draws.
 - **In a terminal the form's fields cannot be filled in.** You pick a button or answer in your own words.
 
 ## Development

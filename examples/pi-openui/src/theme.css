@@ -28,6 +28,24 @@
   --openui-font-heading: var(--font-ui);
   --openui-font-label: var(--font-ui);
   --openui-font-numbers: var(--font-ui);
+  --pi-series-1: #257de0;
+  --pi-series-2: #f47230;
+  --pi-series-3: #00b894;
+  --pi-series-4: #f2a600;
+  --pi-series-5: #ee7fac;
+  --pi-series-6: #008a17;
+  --pi-series-7: #6a4ce2;
+  --pi-series-8: #ec4647;
+}
+:root:root[data-openui-theme="dark"] {
+  --pi-series-1: #338ced;
+  --pi-series-2: #e76624;
+  --pi-series-3: #00a888;
+  --pi-series-4: #d28e05;
+  --pi-series-5: #e24d8b;
+  --pi-series-6: #0aac23;
+  --pi-series-7: #9887ef;
+  --pi-series-8: #eb6263;
 }
 .pi-openui-note { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .pi-openui-empty { margin: 24px 0; color: var(--text-muted); text-align: center; }
@@ -40,3 +58,33 @@
 .pi-metric-change { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .pi-metric-change.good { color: var(--success); }
 .pi-metric-change.bad { color: var(--danger); }
+/* Side by side where each gets a readable width, else below each other. Text beside a button stays beside it. */
+.pi-stack.row:has(> :is([class*="-chart-container"], .openui-chart-with-stacked-legend, .openui-callout)),
+.pi-stack.row:has(> div > .openui-scrollable-table-wrapper),
+.pi-stack.row:has(> .pi-stack.column):not(:has(> button)),
+.pi-stack.row:not(:has(> :not(button))) { flex-wrap: wrap !important; }
+.pi-stack.row > :is([class*="-chart-container"], .openui-chart-with-stacked-legend, .pi-stack.column, div:has(> .openui-scrollable-table-wrapper)) { flex: 1 1 300px; width: auto; min-width: 0; }
+.pi-stack.row > :is(.openui-callout, .openui-steps-container, .openui-tabs, .openui-markdown-renderer, .pi-metrics, .pi-text) { flex: 1 1 220px; width: auto; min-width: 0; }
+.pi-stack.row > button { flex: none; max-width: 100%; }
+.pi-long { min-width: 14em; white-space: normal; overflow-wrap: anywhere; }
+/* A table that scrolls sideways is as wide as its content on one line, unless told otherwise. */
+[style*="max-content"] .pi-long { width: 14em; }
+.openui-table-head-label { white-space: nowrap; }
+/* A line break the model wrote is one; where OpenUI made it a <br>, it is one already. */
+.openui-markdown-renderer p:not(:has(br)) { white-space: pre-line; }
+/* A step's title leads its details. */
+.openui-step-title { color: var(--text); font-weight: 600; }
+.openui-step-details { align-items: stretch; }
+.openui-step-details .openui-markdown-renderer :is(p, li) { color: var(--text-muted); font-size: 14px; }
+.openui-horizontal-bar-chart-internal-line { display: none; }
+/* "X-Axis:", in English, before the label. */
+.openui-chart-legend-axis-label { font-size: 0; }
+.openui-chart-legend-axis-label-text { font-size: 12px; color: var(--text-muted); }
+/* OpenUI counts 40px for this axis and draws 49, so the last row would scroll. */
+.openui-horizontal-bar-chart-x-axis-container { height: 40px; padding-top: 0; }
+.openui-horizontal-bar-chart-main-container > svg { display: block; }
+/* The field's label is above it already. */
+.openui-form-control .openui-slider-block__label { visibility: hidden; }
+.pi-range { display: flex; align-items: center; gap: 8px; }
+.openui-input[type="date"] { color-scheme: light; }
+[data-openui-theme="dark"] .openui-input[type="date"] { color-scheme: dark; }
